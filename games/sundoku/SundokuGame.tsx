@@ -22,6 +22,7 @@ const GRID_SIZE = 6;
 const GAP_SIZE = 4; // Small, consistent white gap
 
 const STORAGE_ACTIVE_PUZZLE = '@wakup_sundoku_active';
+const TOTAL_ROUNDS = 3;
 const DOUBLE_TAP_WINDOW = 320; // Generous window to ensure double-taps never miss
 const SINGLE_TAP_DELAY = 230; // Crisp single-tap response time
 
@@ -141,7 +142,7 @@ const SudokuCell = React.memo(
         )}
         {state === 'cross' && (
           <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
-            <ElegantCross size={Math.round(cellSize * 0.54)} color="#FFFFFF" />
+            <ElegantCross size={Math.round(cellSize * 0.54)} color="#EF4444" />
           </Animated.View>
         )}
       </Pressable>
@@ -292,7 +293,8 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
   const [gridState, setGridState] = useState<CellState[][]>(
     Array.from({ length: 6 }, () => new Array(6).fill('empty'))
   );
-  const [chances, setChances] = useState(3);
+  const [roundsCompleted, setRoundsCompleted] = useState(0);
+  const [isRestarting, setIsRestarting] = useState(false);
   const [isWon, setIsWon] = useState(false);
 
   const placedSunsCount = useMemo(() => {
@@ -310,8 +312,10 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
   // Synchronous refs to guarantee latest state in all callbacks and timeouts
   const gridStateRef = useRef<CellState[][]>(gridState);
   gridStateRef.current = gridState;
-  const chancesRef = useRef<number>(chances);
-  chancesRef.current = chances;
+  const roundsCompletedRef = useRef<number>(roundsCompleted);
+  roundsCompletedRef.current = roundsCompleted;
+  const isRestartingRef = useRef<boolean>(isRestarting);
+  isRestartingRef.current = isRestarting;
 
   // Animations
   const errorAnim = useRef(new Animated.Value(0)).current;
@@ -320,12 +324,14 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
   const pendingTapTimeoutRef = useRef<{ [key: string]: any }>({});
   // Timestamp tracker per cell for 100% reliable double-tap detection
   const lastTapRef = useRef<{ [key: string]: number }>({});
+  const transitionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Initialize or restore active puzzle
   useEffect(() => {
     initPuzzle();
     return () => {
       Object.values(pendingTapTimeoutRef.current).forEach(t => clearTimeout(t));
+      if (transitionTimeoutRef.current) clearTimeout(transitionTimeoutRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -335,10 +341,12 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
       const saved = await AsyncStorage.getItem(STORAGE_ACTIVE_PUZZLE);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed.puzzle && parsed.gridState && parsed.chances > 0) {
+        const savedRounds = typeof parsed.roundsCompleted === 'number' ? parsed.roundsCompleted : 0;
+        if (parsed.puzzle && parsed.gridState && savedRounds < TOTAL_ROUNDS) {
           setPuzzle(parsed.puzzle);
           setGridState(parsed.gridState);
-          setChances(parsed.chances);
+          setRoundsCompleted(savedRounds);
+          roundsCompletedRef.current = savedRounds;
           return;
         }
       }
@@ -347,10 +355,10 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
       // ignore
     }
 
-    startNewPuzzle();
+    startNewPuzzle(undefined, 0);
   };
 
-  const startNewPuzzle = (excludeId?: string) => {
+  const startNewPuzzle = (excludeId?: string, nextRoundsCompleted = roundsCompletedRef.current) => {
     Object.values(pendingTapTimeoutRef.current).forEach(t => clearTimeout(t));
     pendingTapTimeoutRef.current = {};
     lastTapRef.current = {};
@@ -361,19 +369,23 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
     );
     setPuzzle(newPuz);
     setGridState(newGrid);
-    setChances(3);
+    gridStateRef.current = newGrid;
+    setRoundsCompleted(nextRoundsCompleted);
+    roundsCompletedRef.current = nextRoundsCompleted;
+    setIsRestarting(false);
+    isRestartingRef.current = false;
     setIsWon(false);
-    savePuzzleState(newPuz, newGrid, 3);
+    savePuzzleState(newPuz, newGrid, nextRoundsCompleted);
   };
 
   const savePuzzleState = (
     puz: SundokuPuzzle,
     gState: CellState[][],
-    ch: number
+    completedRounds: number
   ) => {
     AsyncStorage.setItem(
       STORAGE_ACTIVE_PUZZLE,
-      JSON.stringify({ puzzle: puz, gridState: gState, chances: ch })
+      JSON.stringify({ puzzle: puz, gridState: gState, roundsCompleted: completedRounds })
     ).catch(e => console.log('[Sundoku] Storage write error:', e));
   };
 
@@ -401,7 +413,7 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
   // - Double tap tests for sun placement.
   // - If double tap is incorrect, it places a cross permanently, triggers error shake, and never disappears.
   const handleCellPress = (row: number, col: number) => {
-    if (!puzzle || isWon || chancesRef.current <= 0) return;
+    if (!puzzle || isWon || isRestartingRef.current) return;
 
       const currentState = gridStateRef.current[row][col];
       // Locked sun cannot be altered
@@ -429,7 +441,7 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
               rIdx === row ? r.map((c, cIdx) => (cIdx === col ? 'sun' : c)) : r
             );
             gridStateRef.current = updated;
-            savePuzzleState(puzzle, updated, chancesRef.current);
+            savePuzzleState(puzzle, updated, roundsCompletedRef.current);
 
             let sunCount = 0;
             for (let r = 0; r < 6; r++) {
@@ -439,35 +451,34 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
             }
 
             if (sunCount === 6) {
-              setIsWon(true);
-              clearSavedState();
-              setTimeout(onWin, 350);
+              const nextCompleted = roundsCompletedRef.current + 1;
+              roundsCompletedRef.current = nextCompleted;
+              setRoundsCompleted(nextCompleted);
+
+              if (nextCompleted >= TOTAL_ROUNDS) {
+                setIsWon(true);
+                clearSavedState();
+                transitionTimeoutRef.current = setTimeout(onWin, 350);
+              } else {
+                setIsRestarting(true);
+                isRestartingRef.current = true;
+                transitionTimeoutRef.current = setTimeout(() => {
+                  startNewPuzzle(puzzle?.id, nextCompleted);
+                }, 600);
+              }
             }
             return updated;
           });
         } else {
-          // Incorrect sun placement: error feedback, dock chance, and permanently mark with cross
+          // Incorrect sun placement: error feedback and restart current round fresh
           triggerErrorShake();
-          const nextChances = Math.max(0, chancesRef.current - 1);
-          setChances(nextChances);
-          chancesRef.current = nextChances;
+          setIsRestarting(true);
+          isRestartingRef.current = true;
+          clearSavedState();
 
-          setGridState(prev => {
-            const updated = prev.map((r, rIdx) =>
-              rIdx === row ? r.map((c, cIdx) => (cIdx === col ? ('cross' as CellState) : c)) : r
-            );
-            gridStateRef.current = updated;
-            savePuzzleState(puzzle, updated, nextChances);
-            return updated;
-          });
-
-          if (nextChances <= 0) {
-            clearSavedState();
-            // Automatically restart with a fresh puzzle without asking
-            setTimeout(() => {
-              startNewPuzzle(puzzle?.id);
-            }, 600);
-          }
+          transitionTimeoutRef.current = setTimeout(() => {
+            startNewPuzzle(puzzle?.id, roundsCompletedRef.current);
+          }, 550);
         }
         return;
       }
@@ -494,7 +505,7 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
             rIdx === row ? r.map((c, cIdx) => (cIdx === col ? nextState : c)) : r
           );
           gridStateRef.current = updated;
-          savePuzzleState(puzzle, updated, chancesRef.current);
+          savePuzzleState(puzzle, updated, roundsCompletedRef.current);
           return updated;
         });
       }, SINGLE_TAP_DELAY);
@@ -555,24 +566,26 @@ export default function SundokuGame({ onWin, onLose: _onLose }: SundokuGameProps
             </View>
           </View>
 
-          {/* Status Row: Chances (Hearts) & Suns Remaining (side-by-side below rules) */}
+          {/* Status Row: Round Progress & Suns Remaining (side-by-side below rules) */}
           <View style={styles.statusRow}>
-            {/* Chances with Heart Symbols */}
+            {/* Round Progress Pill */}
             <View style={styles.statusPill}>
-              <Text style={styles.statusLabel}>Chances:</Text>
+              <Text style={styles.statusLabel}>
+                Round {Math.min(roundsCompleted + 1, TOTAL_ROUNDS)}/{TOTAL_ROUNDS}
+              </Text>
               <View style={styles.statusIconsRow}>
-                {[1, 2, 3].map(heartIdx => {
-                  const active = heartIdx <= chances;
+                {Array.from({ length: TOTAL_ROUNDS }).map((_, idx) => {
+                  const isDone = idx < roundsCompleted;
+                  const isActive = idx === roundsCompleted && roundsCompleted < TOTAL_ROUNDS;
                   return (
-                    <Text
-                      key={heartIdx}
+                    <View
+                      key={idx}
                       style={[
-                        styles.heartIcon,
-                        { opacity: active ? 1 : 0.25, transform: [{ scale: active ? 1 : 0.85 }] },
+                        styles.roundDot,
+                        isDone && styles.roundDotDone,
+                        isActive && styles.roundDotActive,
                       ]}
-                    >
-                      ❤️
-                    </Text>
+                    />
                   );
                 })}
               </View>
@@ -693,8 +706,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
   },
-  heartIcon: {
-    fontSize: 13,
+  roundDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  roundDotActive: {
+    backgroundColor: '#F59E0B',
+  },
+  roundDotDone: {
+    backgroundColor: '#10B981',
   },
   sunsCountText: {
     fontSize: 13,

@@ -22,8 +22,18 @@ const DiceFace = ({ value }: { value: number }) => {
   const activeDots = dotMap[value] || dotMap[1];
   return (
     <View style={styles.diceFace}>
-      {Array.from({ length: 9 }).map((_, i) => (
-        <View key={i} style={[styles.dot, { opacity: activeDots.includes(i) ? 1 : 0 }]} />
+      {[0, 1, 2].map((row) => (
+        <View key={row} style={styles.dotRow}>
+          {[0, 1, 2].map((col) => {
+            const idx = row * 3 + col;
+            return (
+              <View
+                key={idx}
+                style={[styles.dot, { opacity: activeDots.includes(idx) ? 1 : 0 }]}
+              />
+            );
+          })}
+        </View>
       ))}
     </View>
   );
@@ -187,34 +197,36 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.sm,
   },
   diceFace: {
-    width: 88,
-    height: 88,
+    width: 96,
+    height: 96,
     backgroundColor: '#FFF', // White dice
     borderWidth: 2,
     borderColor: '#000000',
     borderRadius: Radii.md,
     padding: 12,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'space-between',
-    alignContent: 'space-between',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
     shadowRadius: 6,
     elevation: 8,
   },
+  dotRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    width: '100%',
+  },
   dot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
     backgroundColor: '#111827', // Dark dot
   },
   resultContainer: {
-    height: 60,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: Spacing.sm,
+    marginBottom: Spacing.xs,
   },
   spinningText: {
     ...Typography.h3,
@@ -238,11 +250,12 @@ const styles = StyleSheet.create({
   },
   button: {
     flex: 1,
-    height: 52,
+    height: 76,
     borderRadius: Radii.md,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.sm,
     backgroundColor: Colors.dark.primary,
     borderWidth: 2,
     borderColor: '#000000',
@@ -259,6 +272,6 @@ const styles = StyleSheet.create({
   subButtonText: {
     ...Typography.caption,
     color: '#000000',
-    marginTop: 4,
+    marginTop: 2,
   }
 });

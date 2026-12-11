@@ -113,7 +113,7 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
-                <Text style={[styles.versionText, { color: theme.textMuted }]}>Wakup v1.1.2</Text>
+                <Text style={[styles.versionText, { color: theme.textMuted }]}>Wakup v1.1.3</Text>
 
 
       </ScrollView>

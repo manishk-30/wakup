@@ -10,16 +10,18 @@ interface GameProps {
 }
 
 const TOWER_ROWS = 7;
+const TOTAL_ROUNDS = 3;
 const MEMORIZE_DURATION = 6;
 const LIGHT_PREVIEW_GREEN = '#86EFAC'; // Soft light pastel green for memorization
 const LIGHT_PREVIEW_RED = '#FCA5A5';   // Soft light pastel red for memorization
 
-export default function DragonTowerGame({ onWin, onLose }: GameProps) {
+export default function DragonTowerGame({ onWin }: GameProps) {
   const { height } = useWindowDimensions();
   const isShort = height < 740;
   const [tower, setTower] = useState<TowerRow[]>([]);
   const [currentRow, setCurrentRow] = useState(0);
-  const [gameState, setGameState] = useState<'MEMORIZING' | 'PLAYING' | 'WON' | 'LOST'>('MEMORIZING');
+  const [roundsCompleted, setRoundsCompleted] = useState(0);
+  const [gameState, setGameState] = useState<'MEMORIZING' | 'PLAYING' | 'ROUND_WON' | 'WON' | 'LOST'>('MEMORIZING');
   const [memorizeTimeLeft, setMemorizeTimeLeft] = useState(MEMORIZE_DURATION);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -78,16 +80,26 @@ export default function DragonTowerGame({ onWin, onLose }: GameProps) {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       if (currentRow === TOWER_ROWS - 1) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setGameState('WON');
-        winTimeoutRef.current = setTimeout(onWin, 1000);
+        const nextCompleted = roundsCompleted + 1;
+        setRoundsCompleted(nextCompleted);
+
+        if (nextCompleted >= TOTAL_ROUNDS) {
+          setGameState('WON');
+          winTimeoutRef.current = setTimeout(onWin, 1000);
+        } else {
+          setGameState('ROUND_WON');
+          winTimeoutRef.current = setTimeout(() => {
+            startNewGame();
+          }, 1000);
+        }
       } else {
         setCurrentRow(prev => prev + 1);
       }
     } else {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setGameState('LOST');
+      // Stay on the current round and restart only the current tower
       restartTimeoutRef.current = setTimeout(() => {
-        onLose();
         startNewGame();
       }, 800);
     }
@@ -99,17 +111,40 @@ export default function DragonTowerGame({ onWin, onLose }: GameProps) {
         return `Memorize the path (${memorizeTimeLeft}s)`;
       case 'PLAYING':
         return `Climb to the top (${currentRow + 1}/${TOWER_ROWS})`;
+      case 'ROUND_WON':
+        return `ROUND ${roundsCompleted}/${TOTAL_ROUNDS} COMPLETE! NEXT...`;
       case 'WON':
         return 'TOWER COMPLETE 🎉';
       case 'LOST':
-        return 'DRAGON HIT! RESTARTING...';
+        return 'DRAGON HIT! TRY AGAIN...';
     }
   };
 
+  const displayRound = Math.min(roundsCompleted + 1, TOTAL_ROUNDS);
+
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
+      <View style={[styles.header, isShort && { marginBottom: 4 }]}>
         <Text style={styles.headerTitle}>TOWER CLIMB</Text>
+        <View style={styles.roundBadgeRow}>
+          <Text style={styles.roundLabel}>Round {displayRound} of {TOTAL_ROUNDS}</Text>
+          <View style={styles.roundDots}>
+            {Array.from({ length: TOTAL_ROUNDS }).map((_, idx) => {
+              const isDone = idx < roundsCompleted;
+              const isActive = idx === roundsCompleted && gameState !== 'WON';
+              return (
+                <View
+                  key={idx}
+                  style={[
+                    styles.roundDot,
+                    isDone && styles.roundDotDone,
+                    isActive && styles.roundDotActive,
+                  ]}
+                />
+              );
+            })}
+          </View>
+        </View>
         <Text style={styles.headerSubtitle}>{getSubtitle()}</Text>
       </View>
 
@@ -147,7 +182,7 @@ export default function DragonTowerGame({ onWin, onLose }: GameProps) {
                   } else if (gameState === 'LOST' && originalIdx === currentRow && rowObj.selected === colIndex) {
                     content = '🐉';
                     tileColor = Colors.dark.danger;
-                  } else if (gameState === 'WON' && rowObj.selected === colIndex) {
+                  } else if ((gameState === 'WON' || gameState === 'ROUND_WON') && rowObj.selected === colIndex) {
                     content = '🥚';
                     tileColor = Colors.dark.success;
                   } else if (isCurrentRow) {
@@ -200,6 +235,35 @@ const styles = StyleSheet.create({
     ...Typography.bodyLarge,
     color: Colors.dark.textMuted,
     marginTop: 4,
+  },
+  roundBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  roundLabel: {
+    ...Typography.caption,
+    color: Colors.dark.primary,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  roundDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  roundDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  roundDotActive: {
+    backgroundColor: Colors.dark.primary,
+  },
+  roundDotDone: {
+    backgroundColor: Colors.dark.success,
   },
   towerContainer: {
     alignItems: 'center',

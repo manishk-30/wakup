@@ -12,22 +12,29 @@ interface PotionMixGameProps {
   onLose: () => void;
 }
 
-export default function PotionMixGame({ onWin, onLose }: PotionMixGameProps) {
+const TOTAL_ROUNDS = 3;
+
+const rollOutcome = (): PotionOutcome => {
+  const rand = Math.random();
+  // 50% chance of winning Golden potion
+  if (rand < 0.50) return 'golden';
+  // 50% chance of losing (split into 3 loss colors: Murky Purple, Toxic Ash, Swamp Slime)
+  if (rand < 0.67) return 'murky_purple';
+  if (rand < 0.84) return 'murky_gray';
+  return 'murky_green';
+};
+
+export default function PotionMixGame({ onWin }: PotionMixGameProps) {
   const [gameState, setGameState] = useState<PotionState>('mixing');
   const [shakeCount, setShakeCount] = useState(0);
+  const [roundsCompleted, setRoundsCompleted] = useState(0);
+  const roundsCompletedRef = useRef(0);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   
   // Ref for mutable state
   const stateRef = useRef({
     requiredShakes: 20, // Exactly 20 taps or shakes
-    result: ((): PotionOutcome => {
-      const rand = Math.random();
-      // 50% chance of winning Golden potion
-      if (rand < 0.50) return 'golden';
-      // 50% chance of losing (split into 3 loss colors: Murky Purple, Toxic Ash, Swamp Slime)
-      if (rand < 0.67) return 'murky_purple';
-      if (rand < 0.84) return 'murky_gray';
-      return 'murky_green';
-    })(),
+    result: rollOutcome(),
     lastShakeTime: 0,
     shakeCount: 0
   });
@@ -38,6 +45,25 @@ export default function PotionMixGame({ onWin, onLose }: PotionMixGameProps) {
   const glowOpacity = useRef(new Animated.Value(0.3)).current;
   const colorPulseAnim = useRef(new Animated.Value(0)).current;
   
+  // Cleanup pending timeouts on unmount
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, []);
+
+  const resetRound = () => {
+    stateRef.current.result = rollOutcome();
+    stateRef.current.shakeCount = 0;
+    stateRef.current.lastShakeTime = 0;
+    setShakeCount(0);
+    flaskShakeAnim.setValue(0);
+    flaskScaleAnim.setValue(1);
+    glowOpacity.setValue(0.3);
+    colorPulseAnim.setValue(0);
+    setGameState('mixing');
+  };
+
   // Idle pulsing animation
   useEffect(() => {
     let idleAnim: Animated.CompositeAnimation | null = null;
@@ -141,12 +167,21 @@ export default function PotionMixGame({ onWin, onLose }: PotionMixGameProps) {
     ]).start(() => {
       if (isWin) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setTimeout(() => onWin(), 1000);
+        const nextCompleted = roundsCompletedRef.current + 1;
+        roundsCompletedRef.current = nextCompleted;
+        setRoundsCompleted(nextCompleted);
+
+        if (nextCompleted >= TOTAL_ROUNDS) {
+          timeoutRef.current = setTimeout(() => onWin(), 1000);
+        } else {
+          timeoutRef.current = setTimeout(() => {
+            resetRound();
+          }, 1200);
+        }
       } else {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        setTimeout(() => {
-          setGameState('restarting');
-          onLose();
+        timeoutRef.current = setTimeout(() => {
+          resetRound();
         }, 1500);
       }
     });
@@ -173,7 +208,11 @@ export default function PotionMixGame({ onWin, onLose }: PotionMixGameProps) {
   };
 
   const getSubMessage = () => {
-    if (gameState === 'won') return 'Pure elixir brewed! Alarm beaten.';
+    if (gameState === 'won') {
+      return roundsCompleted >= TOTAL_ROUNDS
+        ? 'Pure elixir brewed! Alarm beaten.'
+        : `Round ${roundsCompleted}/${TOTAL_ROUNDS} complete! Mix the next potion.`;
+    }
     if (gameState === 'lost') return 'Failed mixture. Try again.';
     if (gameState === 'restarting') return '';
     return 'Mix until the color blooms.';
@@ -199,10 +238,30 @@ export default function PotionMixGame({ onWin, onLose }: PotionMixGameProps) {
   };
 
   const finalColor = getOutcomeColor();
+  const displayRound = Math.min(roundsCompleted + 1, TOTAL_ROUNDS);
 
   return (
     <View style={styles.container}>
       <Text style={styles.title}>POTION MIX</Text>
+      <View style={styles.roundBadgeRow}>
+        <Text style={styles.roundLabel}>Round {displayRound} of {TOTAL_ROUNDS}</Text>
+        <View style={styles.roundDots}>
+          {Array.from({ length: TOTAL_ROUNDS }).map((_, idx) => {
+            const isDone = idx < roundsCompleted;
+            const isActive = idx === roundsCompleted && roundsCompleted < TOTAL_ROUNDS;
+            return (
+              <View
+                key={idx}
+                style={[
+                  styles.roundDot,
+                  isDone && styles.roundDotDone,
+                  isActive && styles.roundDotActive,
+                ]}
+              />
+            );
+          })}
+        </View>
+      </View>
       <Text style={styles.ruleText}>Golden = Win  |  Murky, Ash or Slime = Loss</Text>
       
       <View style={styles.centerContainer}>
@@ -297,8 +356,37 @@ const styles = StyleSheet.create({
     ...Typography.body,
     color: Colors.light.text,
     textAlign: 'center',
-    marginTop: Spacing.sm,
+    marginTop: Spacing.xs,
     fontWeight: '600',
     opacity: 0.8,
-  }
+  },
+  roundBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  roundLabel: {
+    ...Typography.caption,
+    color: Colors.light.primary,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  roundDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  roundDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(0, 0, 0, 0.15)',
+  },
+  roundDotActive: {
+    backgroundColor: Colors.light.primary,
+  },
+  roundDotDone: {
+    backgroundColor: Colors.light.success,
+  },
 });

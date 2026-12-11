@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing, runOnJS } from 'react-native-reanimated';
-import { Colors, Typography, Spacing, Radii, UI } from '../../constants/theme';
+import { Colors, Typography, Spacing, Radii } from '../../constants/theme';
 import { spinRoulette, WheelColor } from './rouletteEngine';
 
 interface GameProps {
@@ -9,6 +9,7 @@ interface GameProps {
   onLose: () => void;
 }
 
+const TOTAL_ROUNDS = 3;
 const WHEEL_SIZE = 220;
 const SLICES = 12; // 3 slices of each of the 4 colors
 const SLICE_ANGLE = 360 / SLICES; // 30 degrees each
@@ -28,11 +29,20 @@ const SLICE_COLORS: WheelColor[] = [
   'RED', 'BLUE', 'GREEN', 'YELLOW',
 ];
 
-export default function RouletteGame({ onWin, onLose }: GameProps) {
+export default function RouletteGame({ onWin }: GameProps) {
   const [spinning, setSpinning] = useState(false);
   const [result, setResult] = useState<WheelColor | null>(null);
   const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
+  const [roundsCompleted, setRoundsCompleted] = useState(0);
+  const roundsCompletedRef = useRef(0);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rotation = useSharedValue(0);
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, []);
 
   const animatedWheelStyle = useAnimatedStyle(() => {
     return {
@@ -46,18 +56,26 @@ export default function RouletteGame({ onWin, onLose }: GameProps) {
     const correct = outcome === choice;
     setIsCorrect(correct);
 
-    setTimeout(() => {
-      if (correct) {
-        onWin();
-      } else {
-        // Reset state so user can spin again if game restarts in place
-        setTimeout(() => {
+    if (correct) {
+      const nextCompleted = roundsCompletedRef.current + 1;
+      roundsCompletedRef.current = nextCompleted;
+      setRoundsCompleted(nextCompleted);
+
+      timeoutRef.current = setTimeout(() => {
+        if (nextCompleted >= TOTAL_ROUNDS) {
+          onWin();
+        } else {
           setResult(null);
           setIsCorrect(null);
-        }, 1200);
-        onLose();
-      }
-    }, 1200);
+        }
+      }, 1200);
+    } else {
+      // Stay on current round and allow spinning again
+      timeoutRef.current = setTimeout(() => {
+        setResult(null);
+        setIsCorrect(null);
+      }, 1200);
+    }
   };
 
   const handleChoice = (choice: WheelColor) => {
@@ -94,9 +112,30 @@ export default function RouletteGame({ onWin, onLose }: GameProps) {
     );
   };
 
+  const displayRound = Math.min(roundsCompleted + 1, TOTAL_ROUNDS);
+
   return (
     <View style={styles.container}>
       <Text numberOfLines={1} adjustsFontSizeToFit style={styles.title}>COLOR WHEEL</Text>
+      <View style={styles.roundBadgeRow}>
+        <Text style={styles.roundLabel}>Round {displayRound} of {TOTAL_ROUNDS}</Text>
+        <View style={styles.roundDots}>
+          {Array.from({ length: TOTAL_ROUNDS }).map((_, idx) => {
+            const isDone = idx < roundsCompleted;
+            const isActive = idx === roundsCompleted && roundsCompleted < TOTAL_ROUNDS;
+            return (
+              <View
+                key={idx}
+                style={[
+                  styles.roundDot,
+                  isDone && styles.roundDotDone,
+                  isActive && styles.roundDotActive,
+                ]}
+              />
+            );
+          })}
+        </View>
+      </View>
       <Text style={styles.subtitle}>Choose a color to spin.</Text>
       
       {/* The Animated Wheel */}
@@ -138,7 +177,11 @@ export default function RouletteGame({ onWin, onLose }: GameProps) {
               {COLOR_CONFIG[result].emoji} {COLOR_CONFIG[result].label}
             </Text>
             {isCorrect === true && (
-              <Text style={styles.correctBadge}>✓ CORRECT! YOU WIN 🎉</Text>
+              <Text style={styles.correctBadge}>
+                {roundsCompleted >= TOTAL_ROUNDS
+                  ? '✓ CORRECT! YOU WIN 🎉'
+                  : `✓ CORRECT! (${roundsCompleted}/${TOTAL_ROUNDS})`}
+              </Text>
             )}
             {isCorrect === false && (
               <Text style={styles.incorrectBadge}>✗ INCORRECT! TRY AGAIN</Text>
@@ -192,6 +235,36 @@ const styles = StyleSheet.create({
     color: Colors.dark.textMuted,
     marginBottom: Spacing.sm,
     textAlign: 'center',
+  },
+  roundBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+    marginBottom: 4,
+  },
+  roundLabel: {
+    ...Typography.caption,
+    color: Colors.dark.primary,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+  },
+  roundDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  roundDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  roundDotActive: {
+    backgroundColor: Colors.dark.primary,
+  },
+  roundDotDone: {
+    backgroundColor: Colors.dark.success,
   },
   wheelContainer: {
     width: WHEEL_SIZE,
